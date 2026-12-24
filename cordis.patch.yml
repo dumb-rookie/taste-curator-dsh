@@ -1,0 +1,4 @@
+# 这是一个 bundle；本行插入的插件就是本包自己。
+- insert:
+    - id: taste-curator-skill
+      name: 'taste-curator-dsh'

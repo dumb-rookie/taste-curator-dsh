@@ -1,0 +1,8 @@
+# 歌单 OCR 结果示例：每行「艺术家 - 标题」，可用 | 追加本行标签
+# 真实使用时把这份替换成你自己的前 20-40 首（别一次导 500 首）
+Explosions in the Sky - Your Hand in Mine | 后摇,器乐,长曲
+Mogwai - Take Me Somewhere Nice | 后摇,器乐
+Aphex Twin - Avril 14th | 氛围,器乐,钢琴
+坂本龍一 - Merry Christmas Mr. Lawrence | 器乐,钢琴,电影配乐
+Nils Frahm - Says | 氛围,钢琴,长曲
+Bonobo - Kerala | 电子,器乐
