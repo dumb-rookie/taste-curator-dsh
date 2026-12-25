@@ -1,19 +1,19 @@
 ---
 name: taste-curator
 display_name: 我选我爱
-description: 突破平台算法的信息茧房，每天只看想看又值得看的内容，一眼看清、无需翻屏、点开直达、一键归档。领域全部由你自己定义：第一次先定 5 个细分领域，之后随时增删；每条给一句事实、推荐理由与直达链接，点开就算一票，存进信息库是强票，不用打分。适合「今天看什么」「导入我的歌单」「加个领域」「打开第 3 条」。不做搜索式问答、不生成内容、不做无限流。
+description: 突破平台算法的信息茧房，每天只看想看又值得看的内容，一眼看清、无需翻屏、点开直达、一键归档。领域全部由你自己定义：第一次先定 5 个细分领域，之后随时增删；每条给一句事实、推荐理由与直达链接。适合「今天看什么」「导入我的歌单」「加个领域」「打开第 3 条」。不做搜索式问答、不生成内容、不做无限流。
 description_zh: 突破平台算法的信息茧房，每天只看想看又值得看的内容，一眼看清、无需翻屏、点开直达、一键归档。领域全部自定义：第一次先定 5 个细分领域，之后随时增删。
 display_name_en: Taste Curator
-description_en: Break out of algorithm-driven filter bubbles. See only what you actually want to read each day, in one screen and without scrolling, with direct links and one-click archiving. Domains are fully user-defined; pick 5 niche domains on first use and add or remove them anytime. Each item gives a one-line fact, a reason and a direct link. Opens count as votes and saves as strong votes, with no ratings. Use when someone asks what to read today, wants to import a playlist, add a domain, or open item 3. Not a search Q&A, no content generation, no infinite feed.
+description_en: Break out of algorithm-driven filter bubbles. See only what you actually want to read each day, in one screen and without scrolling, with direct links and one-click archiving. Domains are fully user-defined; pick 5 niche domains on first use and add or remove them anytime. Each item gives a one-line fact, a reason and a direct link. Use when someone asks what to read today, wants to import a playlist, add a domain, or open item 3. Not a search Q&A, no content generation, no infinite feed.
 author: 英东
-version: 1.3.4
+version: 1.3.6
 user_invocable: true
 ---
 
 # 我选我爱
 
 平台算法替你决定看什么，还只让你在它划定的圈子里转。
-这个 skill 把「今天看什么」变成：**领域自己选、每条给理由、一句事实、一条链接直达、点开即校准**。不是被推给你，是你选你要的。
+这个 skill 把「今天看什么」变成：**领域自己选、每条给理由、一句事实、一条链接直达、一键归档**。不是被推给你，是你选你要的。
 
 模型负责找候选、写理由；脚本负责记账、算分、防重复。两边分开，才不容易错。
 
@@ -22,13 +22,15 @@ user_invocable: true
 1. **不编造。** 每条必须有可核验的**直达链接**（作品页/文章页/单集页/视频页，不是搜索页或首页），以及一段能独立看懂的基础信息。给不出链接就不推这一条。
 2. **不偷偷改偏好。** 权重可以自动更新；域开关、标签增删、筛选条件、删条目这类结构性改动，必须用户明确要求。
 3. **宁可少推，不要凑数。** 某域今天没有过门槛的条目，就说「今日无推荐」并给原因。
-4. **时间优先。** digest 开头写总时长，默认不超过档案里的 `daily_minutes`。
-5. **理由必须是可被反驳的假说**，不是营销话术：「我猜你会喜欢 X，因为你给 Y 打了 +5，且两次嫌 Z 太吵」。
-6. **默认折叠，首屏是决策层。** 每条只占两行：标题＋预测分＋来源·时长·日期；一句事实（≤40 字）＋直达链接。简介、为什么、留意点收进详情。整份要能**一屏看完，不用翻屏**。
+4. **时间优先。** 总时长默认不超过档案里的 `daily_minutes`，每条都标分钟数。
+5. **理由必须是可被反驳的假说**，不是营销话术：「我猜你会喜欢 X，因为你上周存了两篇 Y，又两次跳过了 Z 这类」。
+6. **默认折叠，首屏是决策层。** 每条只占两行：标题＋来源·日期·时长；一句事实（≤40 字）＋直达链接（HTML 里再加「存到信息库」按钮）。简介、为什么、留意点收进详情。整份要能**一屏看完，不用翻屏**。
 7. **旧文不装作新文。** 发布日期照实写；超过 30 天的标「常青」，并在理由里说明「看的是形态与定价，不是时效」。
-8. **主动越出舒适区，但要打招呼。** 探索位和新增领域要写明「这是押的，可能不喜欢」。
+8. **主动越出舒适区，但要打招呼。** 推新方向时在理由里写明「这是押的，可能不喜欢」，但不要写内部位次、票数或权重。
 9. **医疗、法律、金融类内容**只做摘要和来源，不给建议。
 10. **不让用户打分。** 点开链接/详情 = 一票（弱正），存进信息库 = 强票，明确说「别再推」才记负；**没点开不算负分**。用户不想动手就不动手，不要追问评分。
+11. **链接必须能在用户当前网络直接打开。** 优先国内不挂梯子能打开的来源；已知国内打不开的站不当默认源。推送前跑 `linkcheck --ids ...`，失败就换源或换条，宁可少推。
+12. **用户页面只放内容，不放内部机制。** 卡片和 digest 里不要出现预测分、权重、探索位、记票/强票/负票、打开率、展开计数、「无历史反馈」这类词；只给内容、推荐理由和操作按钮。机制解释放在 README。
 
 ## 怎么说最有效
 
@@ -88,8 +90,9 @@ curator.py filter list
 | 导入清单 | `ingest --domain music --file list.txt --tags 后摇` |
 | 选品 | `pick --domain music --k 5`（`--json` 给子代理） |
 | 写卡片文案 | `card --id X --fact "…" --summary "…" --why "…" --look "…"`（或 `--from-file`） |
-| 渲染折叠 digest | `digest --date 2026-12-14 [--html]` |
+| 渲染折叠 digest | `digest --date 2026-12-14 --html`（HTML 带「存到信息库」按钮） |
 | 标记已推送 | `delivered --ids mu-... ,... [--explore id6]` |
+| 验证链接在当前网络可打开 | `linkcheck --ids mu-...,li-...`（不填 `--ids` 则查某天已推送） |
 | 打开过 / 存入信息库 | `open --pick 2` / `save --pick 2`（或 `--id X`）；本地网页版 `serve` 点链接自动记 |
 | 展开某条 | `show --pick 2`（默认也记一次打开；`--no-record` 只看不记） |
 | 周复盘 | `week` |
@@ -101,11 +104,13 @@ curator.py filter list
 
 0. **载入**：`status` + `plan`。拿今日启用的域、名额、时长、探索位、回避标签、筛选条件。
 1. **澄清（最多一问）**：今天有多少时间、什么场景、要不要换域。能从档案推断就别问。
-2. **召回**：按 `04-domains.md` 的渠道为每个启用域找候选，**先过筛选条件**，再 `add`/`ingest` 入库，带直达链接、标签、时长。
+2. **召回**：按 `04-domains.md` 的渠道为每个启用域找候选，**先过筛选条件**，再 `add`/`ingest` 入库，带直达链接、标签、时长。优先选用户当前网络能直连的来源；国内打不开的站不要当默认源。
 3. **选品**：`pick --domain X --k N`。你只做脚本做不到的过滤：已经听过、和昨天撞题、时效已过、事实存疑。
-4. **写卡**：用 `card` 写四段文案，再 `digest` 渲染成「紧凑版 + 详情版 + 可选 html」。不要手写格式。
-5. **收尾**：`delivered --ids ...`（探索位用 `--explore` 标出来）。digest 末尾自带打开与存储提示，不用再补一段说明。
+4. **验链**：用 `pick` 给出的 id 跑 `linkcheck --ids ...`；打不开就换源或换条。找不到可打开的来源，就少推。
+5. **写卡**：用 `card` 写四段文案。只写用户能核验的事实与理由，不写预测分、权重、票数、「无历史反馈」这类内部机制。
+6. **推送与渲染**：`delivered --ids ...`（探索位用 `--explore` 标出来），然后 `digest --date DATE --html`。标题和文件名是「我选我爱 · 定制推送N条 · X月X日 周X」。`digest --html` 会自动拉起本机收藏服务，推送的 HTML 每条自带「存到信息库」按钮，用户不需要再打开另一个本地网页版。
    - 用户说「打开第 2 条」→ `open --pick 2`；说「存第 2 条」→ `save --pick 2`；说「展开第 2 条」→ `show --pick 2`。别让模型自己数 id。
+   - 不要向用户解释打开/展开/收藏背后的记票、权重或预测逻辑。
 
 ## 多 Agent 分工
 
@@ -128,7 +133,7 @@ curator.py filter list
 
 ## 一张卡的两层
 
-**首屏（默认，每条两行）**：标题 ＋ 预测分 ＋ 来源·时长·日期；一句事实 ＋ 直达链接。
+**首屏（默认，每条两行）**：标题 ＋ 来源·日期·时长；一句事实 ＋ 直达链接（HTML 里另有「存到信息库」按钮）。
 **详情（展开后）**：`事实` / `简介` / `为什么推给你` / `看的时候留意` / `直达全文`。旧文标「常青」。
 6 条约 20 行，手机也能一屏看完。模板、40 字砍法与反例见 `references/03-cards.md`。
 

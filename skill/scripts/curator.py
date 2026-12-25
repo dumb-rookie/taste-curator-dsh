@@ -19,6 +19,7 @@
   open / save / dismiss   隐式反馈：打开记一票、存入信息库算强票、明确不要才记负
   library              看信息库
   serve                本地网页版（点链接自动记打开，按钮存储）
+  linkcheck            在当前网络检查直达链接能不能打开
   week                 近 7 天复盘数据
 
 档案默认在 ~/.taste-curator ，可用环境变量 TASTE_HOME 或全局参数 --home 覆盖。
@@ -30,8 +31,13 @@ import datetime as dt
 import json
 import os
 import re
+import socket
+import subprocess
 import sys
+import time
 import unicodedata
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 if hasattr(sys.stdout, "reconfigure"):          # Windows 控制台默认 GBK，直接 print 中文会炸
@@ -1090,7 +1096,7 @@ def cmd_library(args) -> None:
 
 
 def cmd_serve(args) -> None:
-    """本地网页版：点链接自动记一票，按钮存储。仅本机访问。"""
+    """本地网页版：给静态 HTML 的按钮做后端，也可以直接浏览。仅本机访问。"""
     import html
     import http.server
     import urllib.parse
@@ -1105,34 +1111,35 @@ def cmd_serve(args) -> None:
     def page():
         st = load_state(home)
         groups = digest_items(st, date)
+        n = sum(len(items) for _, _, items in groups)
+        title = digest_title(date, n)
+        e = html.escape
         h = ['<!doctype html><html lang="zh"><meta charset="utf-8">',
              '<meta name="viewport" content="width=device-width,initial-scale=1">',
-             '<title>我选我爱</title><style>',
+             f'<title>{e(title)}</title><style>',
              'body{max-width:46rem;margin:2rem auto;padding:0 1rem;font:16px/1.6 -apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}',
              'li{margin:.6rem 0;list-style:none} .meta{opacity:.6;font-size:.85rem}',
              'a.open{font-weight:600} .btn{font-size:.85rem;padding:.15rem .5rem;border:1px solid #8886;border-radius:.4rem;text-decoration:none;margin-left:.5rem}',
-             '</style><h1>我选我爱 · ' + date + '</h1>']
+             f'</style><h1>{e(title)}</h1>']
         for _, dom, items in groups:
-            h.append(f"<h2>{dom['name']}</h2><ul>")
+            h.append(f"<h2>{e(dom['name'])}</h2><ul>")
             for it in items:
-                flags = []
-                if it.get("opened_on"):
-                    flags.append("已打开")
-                if it.get("saved_on"):
-                    flags.append("已存入信息库")
                 q = urllib.parse.quote(it["id"])
-                esc = html.escape
-                h.append(f'<li><a class="open" href="/open?id={q}">{esc(it["title"])}</a>'
-                         f'<div class="meta">{esc(it.get("creator","") or "")} · {(it.get("minutes") or 0)} 分钟 · {" ".join(flags)}</div>'
-                         f'<div>{esc(it.get("fact","") or "")} '
-                         f'<a class="btn" href="/save?id={q}">存到信息库</a>'
-                         f'<details ontoggle="if(this.open)fetch(\'/seen?id={q}\')">'
-                         f'<summary class="btn">详情</summary>'
-                         f'<p><b>简介</b>　{esc(it.get("summary","") or "")}</p>'
-                         f'<p><b>为什么推给你</b>　{esc(it.get("why","") or "")}</p>'
-                         f'<p><b>看的时候留意</b>　{esc(it.get("look","") or "")}</p>'
-                         f'<p><a href="{esc(it["url"])}" target="_blank" rel="noreferrer">▶ 直达全文</a></p>'
-                         f'</details></div></li>')
+                mins = f"{it.get('minutes') or 0} 分钟"
+                meta = " · ".join(x for x in (it.get("creator", "") or "", mins) if x)
+                btn = ('<span class="btn">已存入信息库</span>' if it.get("saved_on")
+                       else f'<a class="btn" href="/save?id={q}">存到信息库</a>')
+                h.append(
+                    f'<li><a class="open" href="/open?id={q}">{e(it["title"])}</a>'
+                    f'<div class="meta">{e(meta)}</div>'
+                    f'<div>{e(it.get("fact", "") or "")} {btn}</div>'
+                    f'<details ontoggle="if(this.open)fetch(\'/seen?id={q}\')">'
+                    f'<summary class="btn">详情</summary>'
+                    f'<p><b>简介</b>　{e(it.get("summary", "") or "")}</p>'
+                    f'<p><b>为什么推给你</b>　{e(it.get("why", "") or "")}</p>'
+                    f'<p><b>看的时候留意</b>　{e(it.get("look", "") or "")}</p>'
+                    f'<p><a href="{e(it["url"])}" target="_blank" rel="noreferrer">▶ 直达全文</a></p>'
+                    f'</details></div></li>')
             h.append("</ul>")
         h.append("</html>")
         return "".join(h).encode("utf-8")
@@ -1141,12 +1148,45 @@ def cmd_serve(args) -> None:
         def log_message(self, *a):
             pass
 
+        def _cors(self):
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Access-Control-Allow-Methods", "GET, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "*")
+            self.send_header("Cache-Control", "no-store")
+
+        def _json(self, obj):
+            body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+            self.send_response(200)
+            self._cors()
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _text(self, text):
+            body = text.encode("utf-8")
+            self.send_response(200)
+            self._cors()
+            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_OPTIONS(self):
+            self.send_response(204)
+            self._cors()
+            self.end_headers()
+
         def do_GET(self):
             parsed = urllib.parse.urlparse(self.path)
             qs = urllib.parse.parse_qs(parsed.query)
+            if parsed.path == "/ping":
+                self._text(f"taste-curator:{home}")
+                return
             if parsed.path == "/" or parsed.path == "":
                 body = page()
                 self.send_response(200)
+                self._cors()
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
@@ -1166,6 +1206,7 @@ def cmd_serve(args) -> None:
                         _feedback(st, it, "open")
                         save_state(home, st)
                     self.send_response(204)
+                    self._cors()
                     self.end_headers()
                     return
                 if parsed.path == "/save":
@@ -1178,10 +1219,24 @@ def cmd_serve(args) -> None:
                         _feedback(st, it, "save")
                         _write_library(home, it)
                         save_state(home, st)
+                    if qs.get("format") == ["json"]:
+                        self._json({"ok": True})
+                        return
+                    if qs.get("quiet"):
+                        body = b"<!doctype html><title>saved</title>"
+                        self.send_response(200)
+                        self._cors()
+                        self.send_header("Content-Type", "text/html; charset=utf-8")
+                        self.send_header("Content-Length", str(len(body)))
+                        self.end_headers()
+                        self.wfile.write(body)
+                        return
                     self.send_response(303)
+                    self._cors()
                     self.send_header("Location", "/")
                     self.end_headers()
                     return
+                # /open
                 if it.get("opens", 0) == 0:
                     it["opened_on"] = today().isoformat()
                     it["opens"] = 1
@@ -1189,7 +1244,11 @@ def cmd_serve(args) -> None:
                     save_state(home, st)
                 elif it.get("status") == "candidate":
                     save_state(home, st)
+                if qs.get("format") == ["json"]:
+                    self._json({"ok": True})
+                    return
                 self.send_response(302)
+                self._cors()
                 self.send_header("Location", it["url"])
                 self.end_headers()
                 return
@@ -1199,13 +1258,62 @@ def cmd_serve(args) -> None:
     server = http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler)
     url = f"http://127.0.0.1:{port}/"
     print(f"已启动：{url}（Ctrl+C 停止）")
-    print("在浏览器里点标题会记一次打开；点「存到信息库」会存成 markdown。")
     if args.browser:
         webbrowser.open(url)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         print("\n已停止")
+
+
+
+
+def link_status(url: str, timeout: float = 6.0):
+    """从当前网络 GET 一小段，判断链接能否打开。返回 (ok, 说明)。"""
+    if not url:
+        return False, "无链接"
+    req = urllib.request.Request(url, method="GET", headers={
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                      "(KHTML, like Gecko) Chrome/124.0 Safari/537.36",
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+    })
+    req.add_header("Range", "bytes=0-1023")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            ok = 200 <= resp.status < 400
+            return ok, f"HTTP {resp.status}"
+    except urllib.error.HTTPError as e:
+        return False, f"HTTP {e.code}"
+    except urllib.error.URLError as e:
+        reason = getattr(e, "reason", None) or e
+        msg = "超时" if isinstance(reason, socket.timeout) else str(reason)
+        return False, f"打不开：{msg[:120]}"
+    except Exception as e:
+        return False, f"打不开：{type(e).__name__} {str(e)[:100]}".strip()
+
+
+def cmd_linkcheck(args) -> None:
+    home = home_dir(args.home)
+    state = load_state(home)
+    if getattr(args, "ids", None):
+        items = [find_item(state, x.strip()) for x in args.ids.split(",") if x.strip()]
+    else:
+        date = args.date or today().isoformat()
+        items = ordered_delivered(state, date)
+    if not items:
+        sys.exit("没有可检查的条目。用 --ids 指定，或先 delivered 某天的条目。")
+    fails = []
+    print(f"检查 {len(items)} 条直达链接（超时 {getattr(args, 'timeout', 6):g} 秒；在当前网络实测）")
+    for it in items:
+        ok, detail = link_status(it.get("url") or "", getattr(args, "timeout", 6))
+        print(f"{'OK  ' if ok else 'FAIL'}  {it['id']}  {detail}  {it.get('url') or '（无链接）'}")
+        if not ok:
+            fails.append(it["id"])
+    print(f"结果：{len(items) - len(fails)}/{len(items)} 可用")
+    if fails:
+        print("不可用：" + "、".join(fails))
+        print("处理：换一个用户当前网络能直接打开的来源；找不到就少推这一条。")
 
 
 # ---------------------------------------------------------------- 命令：week
@@ -1434,6 +1542,12 @@ def filter_line(state: dict, groups: list) -> list:
     return [f"> 筛选：{' · '.join(parts)}"] if parts else []
 
 
+def digest_title(date: str, n: int) -> str:
+    """推送结果的名字：既做页面标题，也做输出文件名。"""
+    d = dt.date.fromisoformat(date)
+    return f"我选我爱 · 定制推送{n}条 · {d.month}月{d.day}日 周{'一二三四五六日'[d.weekday()]}"
+
+
 def digest_items(state: dict, date: str) -> list:
     """按域的启用顺序分组，组内常规位在前（按预测分降序）、探索位在后。"""
     groups = []
@@ -1447,7 +1561,7 @@ def digest_items(state: dict, date: str) -> list:
 
 
 def _chips(it: dict, dom: dict, merge_time: bool = False) -> list:
-    chips = [f"`{fmt_pred(it.get('pred', 0))}`"]
+    chips = []
     src = it.get("creator") or ""
     pub = it.get("published") or ""
     if pub:
@@ -1468,8 +1582,6 @@ def _chips(it: dict, dom: dict, merge_time: bool = False) -> list:
             chips.append(f"`{mins}`")
         if src:
             chips.append(f"`{src}`")
-    if it.get("slot") == "explore":
-        chips.append("`探索位`")
     return chips
 
 
@@ -1512,11 +1624,8 @@ def detail_block(idx: int, it: dict, dom: dict) -> list:
 
 
 def render_compact(date: str, groups: list, note: str, extra=None, hint: str = "") -> str:
-    total = sum(i.get("minutes") or 0 for _, _, items in groups for i in items)
     n = sum(len(items) for _, _, items in groups)
-    d = dt.date.fromisoformat(date)
-    out = [f"# 我选我爱 · {d.month}月{d.day}日 周{'一二三四五六日'[d.weekday()]} · {n} 条"
-           + (f" ≈ {total} 分钟" if total else ""), ""]
+    out = [f"# {digest_title(date, n)}", ""]
     if note:
         out += [f"> {note}"]
     out += list(extra or [])
@@ -1532,18 +1641,13 @@ def render_compact(date: str, groups: list, note: str, extra=None, hint: str = "
             fact = it.get("fact") or ""
             out.append(f"   {fact}　[▶ 直达]({it['url']})")
     if hint:
-        out += ["", "---",
-                "> 点开哪条，就用哪条：说「打开第 2 条」；想留着就说「存第 2 条」。",
-                f"> {hint}"]
+        out += ["", "---", f"> {hint}"]
     return "\n".join(out).rstrip() + "\n"
 
 
 def render_detail(date: str, groups: list, note: str, extra=None) -> str:
-    total = sum(i.get("minutes") or 0 for _, _, items in groups for i in items)
     n = sum(len(items) for _, _, items in groups)
-    d = dt.date.fromisoformat(date)
-    out = [f"# 我选我爱 · 详情 · {d.month}月{d.day}日 · {n} 条"
-           + (f" ≈ {total} 分钟" if total else ""), ""]
+    out = [f"# {digest_title(date, n)} · 详情", ""]
     if note:
         out += [f"> {note}"]
     out += list(extra or [])
@@ -1558,33 +1662,71 @@ def render_detail(date: str, groups: list, note: str, extra=None) -> str:
     return "\n".join(out).rstrip() + "\n"
 
 
-def render_html(date: str, groups: list, note: str, extra=None) -> str:
+def render_html(date: str, groups: list, note: str, extra=None,
+                base_url: str = "http://127.0.0.1:8765") -> str:
     import html as _html
-    total = sum(i.get("minutes") or 0 for _, _, items in groups for i in items)
     n = sum(len(items) for _, _, items in groups)
-    d = dt.date.fromisoformat(date)
     e = _html.escape
-    parts = [f"""<!doctype html><html lang="zh"><meta charset="utf-8">
+    api = base_url.rstrip("/")
+    title = digest_title(date, n)
+    head = """<!doctype html><html lang="zh"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>我选我爱 {e(date)}</title>
+<title>__TITLE__</title>
 <style>
-:root{{color-scheme:light dark}}
-body{{max-width:46rem;margin:2rem auto;padding:0 1rem;font:16px/1.65 -apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}}
-h1{{font-size:1.35rem;margin:.2rem 0 .6rem}}
-h2{{font-size:1.05rem;margin:2rem 0 .6rem;opacity:.75}}
-.note{{opacity:.7;font-size:.9rem;border-left:3px solid #8884;padding-left:.7rem;margin:.5rem 0 1rem}}
-details{{border-top:1px solid #8883;padding:.7rem 0}}
-summary{{cursor:pointer;list-style:none;display:block}}
-summary::-webkit-details-marker{{display:none}}
-summary .t{{font-weight:600;display:block}}
-.chips{{margin:.15rem 0 .1rem}}
-.chip{{font-size:.78rem;opacity:.65;border:1px solid #8885;border-radius:.5rem;padding:.05rem .35rem;margin-left:.35rem;white-space:nowrap}}
-.fact{{opacity:.8;font-size:.92rem;margin:.35rem 0}}
-a.go{{font-size:.88rem}}
-.body p{{margin:.5rem 0}}
-.body b{{opacity:.75;font-weight:600}}
+:root{color-scheme:light dark}
+body{max-width:46rem;margin:2rem auto;padding:0 1rem;font:16px/1.65 -apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}
+h1{font-size:1.35rem;margin:.2rem 0 .6rem}
+h2{font-size:1.05rem;margin:2rem 0 .6rem;opacity:.75}
+.note{opacity:.7;font-size:.9rem;border-left:3px solid #8884;padding-left:.7rem;margin:.5rem 0 1rem}
+details{border-top:1px solid #8883;padding:.7rem 0}
+summary{cursor:pointer;list-style:none;display:block}
+summary::-webkit-details-marker{display:none}
+summary .t{font-weight:600;display:block}
+.chips{margin:.15rem 0 .1rem}
+.chip{font-size:.78rem;opacity:.65;border:1px solid #8885;border-radius:.5rem;padding:.05rem .35rem;margin-left:.35rem;white-space:nowrap}
+.fact{opacity:.8;font-size:.92rem;margin:.35rem 0}
+.actions{display:flex;align-items:center;gap:.6rem;flex-wrap:wrap;margin:.3rem 0}
+a.go{font-size:.88rem}
+.btn{font-size:.82rem;padding:.12rem .5rem;border:1px solid #8886;border-radius:.4rem;text-decoration:none;color:inherit;background:transparent;font:inherit}
+.btn.saved{opacity:.55;border-color:#8884}
+.body p{margin:.5rem 0}
+.body b{opacity:.75;font-weight:600}
 </style>
-<h1>我选我爱 · {d.month}月{d.day}日 周{'一二三四五六日'[d.weekday()]} · {n} 条{(' ≈ ' + str(total) + ' 分钟') if total else ''}</h1>"""]
+<script>
+const TASTE_API = "__API__";
+function tasteSeen(id) {
+  var img = new Image();
+  img.src = TASTE_API + "/seen?id=" + encodeURIComponent(id);
+}
+async function tasteSave(event, btn, id) {
+  event.preventDefault();
+  event.stopPropagation();
+  if (btn.dataset.busy) return;
+  btn.dataset.busy = "1";
+  btn.textContent = "存入中…";
+  try {
+    const r = await fetch(TASTE_API + "/save?id=" + encodeURIComponent(id) + "&format=json");
+    if (!r.ok) throw new Error("http");
+    const j = await r.json();
+    if (!j.ok) throw new Error("save");
+    btn.textContent = "已存入信息库";
+    btn.classList.add("saved");
+    btn.style.pointerEvents = "none";
+  } catch (err) {
+    try {
+      await fetch(TASTE_API + "/save?id=" + encodeURIComponent(id), {mode: "no-cors"});
+      btn.textContent = "已存入信息库";
+      btn.classList.add("saved");
+      btn.style.pointerEvents = "none";
+    } catch (err2) {
+      btn.dataset.busy = "";
+      btn.textContent = "保存失败，请重试";
+    }
+  }
+}
+</script>
+<h1>__TITLE__</h1>""".replace("__TITLE__", e(title)).replace("__API__", api)
+    parts = [head]
     if note:
         parts.append(f'<div class="note">{e(note)}</div>')
     for line in (extra or []):
@@ -1592,6 +1734,7 @@ a.go{{font-size:.88rem}}
     for key, dom, items in groups:
         parts.append(f"<h2>{e(DOMAIN_EMOJI.get(key, ''))} {e(dom['name'])} · {len(items)} 条</h2>")
         for it in items:
+            eid = e(it["id"])
             chips = "".join(f'<span class="chip">{e(c.strip("`"))}</span>' for c in _chips(it, dom))
             body = []
             if it.get("summary"):
@@ -1600,20 +1743,83 @@ a.go{{font-size:.88rem}}
                 body.append(f"<p><b>为什么推给你</b>　{e(it['why'])}</p>")
             if it.get("look"):
                 body.append(f"<p><b>看的时候留意</b>　{e(it['look'])}</p>")
-            mark = '<p class="fact">已存入信息库</p>' if it.get("saved_on") else ""
-            body.append(mark + f'<p class="fact">打开详情页即记一次「打开」；点按钮可存入信息库。</p>')
+            if it.get("url"):
+                url = e(it["url"])
+                body.append(f'<p><a class="go" href="{url}" target="_blank" rel="noreferrer" '
+                            f'onclick="tasteSeen(\'{eid}\')">▶ 直达全文 ↗</a></p>')
             fact = f'<div class="fact">{e(it.get("fact", ""))}</div>' if it.get("fact") else ""
-            go = f'<a class="go" href="{e(it["url"])}" target="_blank" rel="noreferrer">▶ 直达全文 ↗</a>'
+            if it.get("saved_on"):
+                save = '<span class="btn saved">已存入信息库</span>'
+            else:
+                save = (f'<a class="btn" href="{api}/save?id={eid}&amp;quiet=1" target="saveframe" '
+                        f'onclick="tasteSave(event, this, \'{eid}\')">存到信息库</a>')
+            if it.get("url"):
+                go = (f'<a class="go" href="{e(it["url"])}" target="_blank" rel="noreferrer" '
+                      f'onclick="event.stopPropagation(); tasteSeen(\'{eid}\')">▶ 直达全文 ↗</a>')
+            else:
+                go = ""
             parts.append(
-                '<details><summary>'
+                f'<details ontoggle="if(this.open){{tasteSeen(\'{eid}\')}}"><summary>'
                 f'<div class="t">{e(it["title"])}</div>'
                 f'<div class="chips">{chips}</div>'
-                f'{fact}{go}'
+                f'{fact}'
+                f'<div class="actions">{go}{save}</div>'
                 '</summary>'
                 f'<div class="body">{"".join(body)}</div>'
                 '</details>')
+    parts.append('<iframe name="saveframe" style="display:none" title="保存"></iframe>')
     parts.append("</html>")
     return "\n".join(parts)
+
+
+def _local_service_alive(port: int, home: Path) -> bool:
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/ping", timeout=0.6) as r:
+            return r.read(128).decode("utf-8", "ignore").strip() == f"taste-curator:{home}"
+    except Exception:
+        return False
+
+
+def _port_free(port: int) -> bool:
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.bind(("127.0.0.1", port))
+            return True
+    except OSError:
+        return False
+
+
+def ensure_local_service(home: Path, port: int, date: str):
+    """确保本地收藏服务在跑，返回可用端口；失败返回 None。"""
+    if _local_service_alive(port, home):
+        return port
+    chosen = port if _port_free(port) else None
+    if chosen is None:
+        for p in range(port + 1, port + 40):
+            if _local_service_alive(p, home):
+                return p
+            if _port_free(p):
+                chosen = p
+                break
+    if chosen is None:
+        return None
+    cmd = [sys.executable, str(Path(__file__).resolve()), "--home", str(home),
+           "serve", "--port", str(chosen), "--date", date]
+    try:
+        kwargs = dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                      stderr=subprocess.DEVNULL, close_fds=True)
+        if os.name == "nt":
+            kwargs["creationflags"] = 0x00000008 | 0x00000200 | 0x08000000
+        else:
+            kwargs["start_new_session"] = True
+        subprocess.Popen(cmd, **kwargs)
+    except OSError:
+        return None
+    for _ in range(40):
+        time.sleep(0.1)
+        if _local_service_alive(chosen, home):
+            return chosen
+    return None
 
 
 def cmd_digest(args) -> None:
@@ -1624,19 +1830,30 @@ def cmd_digest(args) -> None:
     groups = digest_items(state, date)
     if not groups:
         sys.exit(f"{date} 没有已推送的条目。先 pick + delivered，或用 --date 指定日期。")
+    n = sum(len(items) for _, _, items in groups)
+    stem = digest_title(date, n)
     note = args.note or ""
     extra = filter_line(state, groups)
     hint = "" if args.no_hint else hint_line(date)
+    port = args.port
+    if args.html and not args.no_service:
+        chosen = ensure_local_service(home, args.port, date)
+        if chosen:
+            port = chosen
+        else:
+            print("提醒（仅给模型看）：本地收藏服务没有启动，HTML 里的「存到信息库」按钮可能不可用。",
+                  file=sys.stderr)
+    base = f"http://127.0.0.1:{port}"
     outdir = Path(args.outdir) if args.outdir else home / "outbox"
     outdir.mkdir(parents=True, exist_ok=True)
     compact = render_compact(date, groups, note, extra, hint)
     detail = render_detail(date, groups, note, extra)
-    (outdir / f"{date}.md").write_text(compact, encoding="utf-8")
-    (outdir / f"{date}-detail.md").write_text(detail, encoding="utf-8")
-    made = [str(outdir / f"{date}.md"), str(outdir / f"{date}-detail.md")]
+    (outdir / f"{stem}.md").write_text(compact, encoding="utf-8")
+    (outdir / f"{stem}-detail.md").write_text(detail, encoding="utf-8")
+    made = [str(outdir / f"{stem}.md"), str(outdir / f"{stem}-detail.md")]
     if args.html:
-        (outdir / f"{date}.html").write_text(render_html(date, groups, note, extra), encoding="utf-8")
-        made.append(str(outdir / f"{date}.html"))
+        (outdir / f"{stem}.html").write_text(render_html(date, groups, note, extra, base), encoding="utf-8")
+        made.append(str(outdir / f"{stem}.html"))
     print(compact)
     print("---")
     print("已写入：")
@@ -1809,9 +2026,18 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--date")
     s.add_argument("--note", help="顶部一句说明")
     s.add_argument("--outdir")
-    s.add_argument("--html", action="store_true", help="另存一个可点击展开的 html")
+    s.add_argument("--html", action="store_true", help="另存一个可折叠、带「存到信息库」按钮的 html")
     s.add_argument("--no-hint", action="store_true", help="不附触发语提示")
+    s.add_argument("--port", type=int, default=8765, help="本地收藏服务的端口（html 按钮用）")
+    s.add_argument("--no-service", action="store_true",
+                   help="不自动拉起本地收藏服务（测试/离线预览；按钮将不可用）")
     s.set_defaults(func=cmd_digest)
+
+    s = sub.add_parser("linkcheck", help="在当前网络检查直达链接是否可打开")
+    s.add_argument("--ids", help="要检查的条目 id，逗号分隔；不填则检查某天已推送条目")
+    s.add_argument("--date", help="配合不填 --ids，检查哪一天")
+    s.add_argument("--timeout", type=float, default=6.0, help="单条超时秒数")
+    s.set_defaults(func=cmd_linkcheck)
 
     s = sub.add_parser("filter", help="设置筛选条件（自然语言硬约束）")
     s.add_argument("action", choices=["add", "rm", "list"])

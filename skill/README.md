@@ -5,7 +5,7 @@
 
 DSH 与 WorkBuddy 通用：一个 `SKILL.md` + 一个零依赖 Python 脚本，无平台 API。
 
-完整的产品说明见 [docs/产品介绍.md](docs/产品介绍.md)：它解决什么问题、能做什么、怎么做的。
+完整的产品说明见 [docs/product-intro.md](docs/product-intro.md)：它解决什么问题、能做什么、怎么做的。
 
 ## 安装
 
@@ -46,11 +46,13 @@ python scripts/curator.py ingest --domain piano --file seeds.txt --tags 器乐
 # 6) 看今天该推几条、共多少分钟
 python scripts/curator.py plan
 
-# 7) 写卡片文案（事实/简介/为什么/留意），再渲染成默认折叠的 digest
-python scripts/curator.py card --id ne-2026-12-14-1 --fact "…" --summary "…" --why "…" --look "…"
+# 7) 写卡片文案（事实/简介/为什么/留意），标记已推送，验链，再渲染成默认折叠的 digest
+python scripts/curator.py card --id <id> --fact "…" --summary "…" --why "…" --look "…"
+python scripts/curator.py delivered --ids <id>
+python scripts/curator.py linkcheck --ids <id>
 python scripts/curator.py digest --date 2026-12-14 --html
 
-# 8) 用行为代替打分：点开记一票，存进信息库算强票
+# 8) 用行为代替打分：点开记一票，存进信息库算强票（HTML 页面里可点按钮）
 python scripts/curator.py open --pick 3
 python scripts/curator.py save --pick 3
 
@@ -81,6 +83,10 @@ Windows 把 `python` 换成 `py -3`。档案目录可用环境变量 `TASTE_HOME
 没有预置清单。**领域要写细**：不要「新闻」，要「社会新闻」「国际要闻」；不要「科技」，要「AI眼镜」「宠物智能硬件」。
 第一次打开先给 5 个细分领域，之后随时增删；每个领域默认每天 2 条 / 12 分钟，五个正好 60 分钟。
 
+## 按钮怎么工作
+
+`digest --html` 会自动在本机 `127.0.0.1:8765` 拉起一个只本机可见的收藏服务；HTML 里每条事实旁的「存到信息库」按钮、点标题展开和点直达链接，都会在后台通知它，不用你再开一个网页。页面本身不显示这些记录逻辑；机制说明只写在这里（和 `docs/product-intro.md`）。
+
 ## 为什么不是「更大的推荐模型」
 
 平台的推荐不是不聪明，是**目标不同**：它优化停留时长，你优化「这 40 分钟值不值」。更麻烦的是它替你决定了「你能看到哪些领域」——这就是信息囚笼的入口。
@@ -89,7 +95,7 @@ Windows 把 `python` 换成 `py -3`。档案目录可用环境变量 `TASTE_HOME
 
 - **领域可增删**：平台不让你选的那一层，这里就是一张表。
 - **筛选条件**：只要中文、20 分钟以内、排除通稿——写成硬约束，每次都遵守。
-- **默认折叠**：每条两行——第一行「标题 / 预测分 / 来源·日期·时长」，第二行「一句事实（≤40 字）+ 直达链接」；简介与理由收进详情，6 条一屏看完。
+- **默认折叠**：每条两行——第一行「标题 + 来源·日期·时长」，第二行「一句事实（≤40 字）+ 直达链接」；简介与理由收进详情，6 条一屏看完。HTML 页面里每条还带「存到信息库」按钮。
 - **每个标签一个权重**：你能看见它**为什么**推，也能一句话推翻。
 - **不用打分**：点开 = 一票、存进信息库 = 强票，明确说「别再推」才扣分；**没点开不算负分**。
 - **信息库存起来**：存下来的条目会写成 markdown，放进 `~/.taste-curator/library/`。
@@ -113,7 +119,7 @@ references/
   06-operations.md        每日/每周例程、定时任务、故障处理
   07-portability.md       DSH / WorkBuddy 差异、显示名与图标
 scripts/curator.py        档案与隐式反馈引擎（标准库，3.8+）
-docs/产品介绍.md          产品说明：能做什么、怎么做
+docs/product-intro.md          产品说明：能做什么、怎么做
 assets/                   图标（gen_icon.py 重新生成）
 examples/                 格式示例
 ```
