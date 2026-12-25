@@ -1,0 +1,29 @@
+{
+  "format": 1,
+  "title": "我选我爱 · DSH 插件",
+  "description": "Git 源插件索引：无需 npm，直接从 GitHub 安装。",
+  "plugins": [
+    {
+      "name": "taste-curator-dsh",
+      "title": "我选我爱",
+      "description": "突破平台算法的信息茧房，每天只看想看又值得看的内容；领域自定义，每次一份，看完就停。",
+      "icon": "icon.png",
+      "author": "英东",
+      "homepage": "https://github.com/dumb-rookie/taste-curator-dsh#readme",
+      "repository": {
+        "url": "https://github.com/dumb-rookie/taste-curator-dsh"
+      },
+      "versions": [
+        {
+          "version": "1.3.6",
+          "publishTimestamp": 1798205166,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/dumb-rookie/taste-curator-dsh",
+            "commit": "cf66566f7eb619d6927b916f210162e251fdcba8"
+          }
+        }
+      ]
+    }
+  ]
+}
